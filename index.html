@@ -51,7 +51,7 @@ const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/h
 const video = document.getElementById('v'), cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const $ = id => document.getElementById(id);
 let W=0,H=0,DPR=1,U=1; // U = базовая единица размера
-function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);U=Math.min(W,H)/100;}
+function resize(){DPR=Math.min(1.5,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);U=Math.min(W,H)/100;}
 addEventListener('resize',resize);resize();
 
 // ---------- звук ----------
@@ -75,14 +75,16 @@ function poof(x,y,col,n=14){for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2
 
 // ---------- "хваталки": руки и пальцы по экрану ----------
 const grabbers=new Map(); // id -> {x,y,pinch,held,hist:[],seen}
-function grabber(id){let g=grabbers.get(id);if(!g){g={id,x:0,y:0,pinch:false,held:null,hist:[],seen:0,open:false,speed:0};grabbers.set(id,g);}return g;}
+function grabber(id){let g=grabbers.get(id);if(!g){g={id,x:0,y:0,rx:undefined,ry:undefined,pinch:false,held:null,hist:[],seen:0,open:false,speed:0,track:null};grabbers.set(id,g);}return g;}
 function updateGrabber(g,x,y,pinch,now){
-  g.hist.push({x,y,t:now});while(g.hist.length>6)g.hist.shift();
-  const h0=g.hist[0],dt=(now-h0.t)/1000;g.vx=dt>0?(x-h0.x)/dt:0;g.vy=dt>0?(y-h0.y)/dt:0;g.speed=Math.hypot(g.vx,g.vy);
+  // скорость — по последним ~120 мс, а не по числу кадров (частота трекинга плавает)
+  g.hist.push({x,y,t:now});while(g.hist.length>2&&now-g.hist[0].t>120)g.hist.shift();
+  const h0=g.hist[0],dt=(now-h0.t)/1000;g.vx=dt>0.01?(x-h0.x)/dt:0;g.vy=dt>0.01?(y-h0.y)/dt:0;g.speed=Math.hypot(g.vx,g.vy);
+  if(g.rx===undefined||g.id[0]==='p'){g.rx=x;g.ry=y;}
   g.x=x;g.y=y;g.seen=now;
   if(pinch&&!g.pinch){ // начало щипка — ищем ближайшего
-    let best=null,bd=U*12;
-    for(const c of creatures){if(c.heldBy)continue;const d=Math.hypot(c.x-x,c.y-y);if(d<bd+c.size){bd=d;best=c;}}
+    let best=null,bd=U*14;
+    for(const c of creatures){if(c.heldBy)continue;const d=Math.hypot(c.x-x,c.y-y);if(d-c.size<bd){bd=d-c.size;best=c;}}
     if(best){best.heldBy=g;best.state='held';best.dizzy=0;g.held=best;blip(700,.07,'triangle');}
   }
   if(!pinch&&g.pinch)release(g);
@@ -96,44 +98,137 @@ function release(g){
 }
 function deliver(c){score++;$('score').textContent=score;poof(house.x,house.y-U*4,c.col,22);creatures.splice(creatures.indexOf(c),1);spawnQueue+=1;blip(880,.15,'sine',.2);setTimeout(()=>blip(1320,.15,'sine',.15),110);}
 
-// ---------- руки через MediaPipe ----------
-let landmarker=null, mirror=false, facing='environment', stream=null, lastHands=[], showSkel=true, lastVT=-1;
+// ---------- руки через MediaPipe (в отдельном потоке) ----------
+let landmarker=null, worker=null, wReady=false, wBusy=false, wSentAt=0, detMode='';
+let mirror=false, facing='environment', stream=null, showSkel=true;
+let detCount=0, detMs=0, detFps=0, lastStat=0;
+const detCanvas=document.createElement('canvas'), detCtx=detCanvas.getContext('2d');
+const DET_W=512; // ширина кадра для модели: внутри она всё равно работает на 192–224 px
 async function startCamera(){
   if(stream)stream.getTracks().forEach(t=>t.stop());
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:false});
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});
   video.srcObject=stream;await video.play();
   mirror=facing==='user';video.classList.toggle('mirror',mirror);
+  dropAllTracks();
 }
-async function initHands(){
+function initHands(){
   $('status').textContent='загружаю модель рук…';
-  const {FilesetResolver,HandLandmarker}=await import(MP);
+  return new Promise(resolve=>{
+    let done=false;
+    const fallback=async why=>{
+      if(done)return;done=true;console.warn('воркер не завёлся:',why);
+      try{worker&&worker.terminate();}catch(e){}worker=null;wReady=false;
+      try{await initHandsMain();}catch(e){$('status').textContent='модель не загрузилась: '+e.message;}
+      resolve();
+    };
+    try{worker=new Worker('hands-worker.js');}catch(e){fallback(e.message);return;}
+    worker.onerror=e=>fallback(e.message||'ошибка воркера');
+    worker.onmessage=e=>{
+      const m=e.data;
+      if(m.type==='ready'){done=true;wReady=true;detMode=m.delegate+' · поток';$('status').textContent='покажи руки 🖐';resolve();}
+      else if(m.type==='error')fallback(m.message);
+      else if(m.type==='hands'){wBusy=false;detCount++;detMs+=m.ms;onHands(m.hands);}
+    };
+    worker.postMessage({type:'init',mp:MP,model:MODEL});
+  });
+}
+async function initHandsMain(){ // запасной вариант — в главном потоке
+  const {FilesetResolver,HandLandmarker}=await import(MP+'/vision_bundle.mjs');
   const fs=await FilesetResolver.forVisionTasks(MP+"/wasm");
   const opts=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.5,minTrackingConfidence:.5});
-  try{landmarker=await HandLandmarker.createFromOptions(fs,opts('GPU'));}catch(e){landmarker=await HandLandmarker.createFromOptions(fs,opts('CPU'));}
+  try{landmarker=await HandLandmarker.createFromOptions(fs,opts('GPU'));detMode='GPU';}catch(e){landmarker=await HandLandmarker.createFromOptions(fs,opts('CPU'));detMode='CPU';}
   $('status').textContent='покажи руки 🖐';
 }
+function prepDetFrame(){
+  const vw=video.videoWidth,vh=video.videoHeight;if(!vw||!vh)return false;
+  const dh=Math.round(DET_W*vh/vw);
+  if(detCanvas.width!==DET_W||detCanvas.height!==dh){detCanvas.width=DET_W;detCanvas.height=dh;}
+  detCtx.drawImage(video,0,0,DET_W,dh);return true;
+}
+let lastTs=0;
+function pumpDetection(now){
+  if(!stream||video.readyState<2)return;
+  const ts=Math.max(now,lastTs+1);
+  if(worker&&wReady){
+    if(wBusy&&now-wSentAt<1500)return; // ждём ответ (или считаем кадр потерянным)
+    if(!prepDetFrame())return;
+    wBusy=true;wSentAt=now;lastTs=ts;
+    createImageBitmap(detCanvas).then(bitmap=>{worker.postMessage({type:'frame',bitmap,ts},[bitmap]);}).catch(()=>{wBusy=false;});
+  }else if(landmarker){
+    if(now-wSentAt<40)return; // не чаще ~25 раз/с, чтобы не душить отрисовку
+    if(!prepDetFrame())return;
+    wSentAt=now;lastTs=ts;const t0=performance.now();
+    const res=landmarker.detectForVideo(detCanvas,ts);
+    detCount++;detMs+=performance.now()-t0;
+    onHands((res.landmarks||[]));
+  }
+}
+
+// One Euro — убирает дрожание в покое, но почти не тормозит быстрые движения
+function oneEuro(minCut,beta){
+  let x=null,dx=0,t=0;
+  const a=(cut,dt)=>{const r=2*Math.PI*cut*dt;return r/(r+1);};
+  return (v,now)=>{
+    if(x===null){x=v;t=now;return v;}
+    const dt=Math.max(1e-3,(now-t)/1000);t=now;
+    const d=(v-x)/dt;dx+=a(1,dt)*(d-dx);
+    x+=a(minCut+beta*Math.abs(dx),dt)*(v-x);return x;
+  };
+}
+const tracks=[]; let trackSeq=0;
+function newTrack(){
+  const f=[];for(let i=0;i<21;i++)f.push([oneEuro(1.5,.02),oneEuro(1.5,.02)]);
+  const t={id:trackSeq++,f,pts:null,disp:null,lastSeen:0,pinchR:1,raw:null};tracks.push(t);return t;
+}
+function dropTrack(t,throwIt){
+  const g=grabbers.get('h'+t.id);
+  if(g){if(g.held){if(!throwIt){g.vx=g.vy=0;}release(g);}grabbers.delete(g.id);}
+  tracks.splice(tracks.indexOf(t),1);
+}
+function dropAllTracks(){while(tracks.length)dropTrack(tracks[0],false);}
 function toScreen(p){ // нормализованные координаты видео -> экран (с учётом object-fit:cover)
   const vw=video.videoWidth||1,vh=video.videoHeight||1,s=Math.max(W/vw,H/vh),ox=(W-vw*s)/2,oy=(H-vh*s)/2;
   let x=p.x*vw*s+ox;const y=p.y*vh*s+oy;if(mirror)x=W-x;return {x,y};
 }
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
-function processHands(now){
-  if(!landmarker||video.readyState<2||video.currentTime===lastVT)return;
-  lastVT=video.currentTime;
-  const res=landmarker.detectForVideo(video,now);
-  lastHands=(res.landmarks||[]).map(l=>l.map(toScreen));
-  lastHands.forEach((h,i)=>{
-    const g=grabber('h'+i), size=dist(h[0],h[9])||1, pd=dist(h[4],h[8])/size;
-    const pinch=g.pinch?pd<.5:pd<.32; // гистерезис
-    const px=(h[4].x+h[8].x)/2, py=(h[4].y+h[8].y)/2;
+function palmOf(h){return {x:(h[0].x+h[5].x+h[17].x)/3,y:(h[0].y+h[5].y+h[17].y)/3};}
+function onHands(rawHands){
+  const now=performance.now();
+  const vw=video.videoWidth||1,vh=video.videoHeight||1;
+  const hands=rawHands.map(l=>{const s=l.map(toScreen);return {raw:l,s,palm:palmOf(s)};});
+  // сопоставляем найденные руки с уже известными по положению ладони
+  const pairs=[];
+  tracks.forEach((t,ti)=>hands.forEach((h,hi)=>{if(t.pts)pairs.push({ti,hi,d:dist(palmOf(t.pts),h.palm)});}));
+  pairs.sort((a,b)=>a.d-b.d);
+  const tUsed=new Set(),hUsed=new Set(),assign=[];
+  for(const p of pairs){if(tUsed.has(p.ti)||hUsed.has(p.hi)||p.d>U*40)continue;tUsed.add(p.ti);hUsed.add(p.hi);assign.push([tracks[p.ti],hands[p.hi]]);}
+  // второй проход: рука, ушедшая дальше порога (резкое движение / редкие кадры), достаётся оставшемуся треку
+  for(const p of pairs){if(tUsed.has(p.ti)||hUsed.has(p.hi)||p.d>U*90)continue;tUsed.add(p.ti);hUsed.add(p.hi);assign.push([tracks[p.ti],hands[p.hi]]);}
+  hands.forEach((h,hi)=>{if(!hUsed.has(hi)&&tracks.length<4)assign.push([newTrack(),h]);});
+  for(const [t,h] of assign){
+    t.pts=h.s.map((p,i)=>({x:t.f[i][0](p.x,now),y:t.f[i][1](p.y,now)}));
+    if(!t.disp)t.disp=t.pts.map(p=>({...p}));
+    t.lastSeen=now;
+    // щипок считаем в 3D (с глубиной), относительно размера ладони — меньше ложных срабатываний
+    const P=i=>({x:h.raw[i].x*vw,y:h.raw[i].y*vh,z:h.raw[i].z*vw});
+    const d3=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+    const size=d3(P(0),P(9))||1, r=d3(P(4),P(8))/size;
+    t.pinchR+= (r-t.pinchR)*.6;
+    const g=grabber('h'+t.id);
+    const pinch=g.pinch?t.pinchR<.5:t.pinchR<.3; // гистерезис
+    const hp=t.pts, px=(hp[4].x+hp[8].x)/2, py=(hp[4].y+hp[8].y)/2;
     updateGrabber(g,px,py,pinch,now);
-    // раскрытая ладонь: кончики пальцев далеко от запястья
-    const ext=[8,12,16,20].every(k=>dist(h[k],h[0])>size*1.5);
-    g.open=ext&&!pinch; g.palm={x:(h[0].x+h[5].x+h[17].x)/3,y:(h[0].y+h[5].y+h[17].y)/3}; g.hand=h;
-  });
-  $('status').textContent=lastHands.length?(lastHands.length===1?'1 рука':'2 руки'):'рук не видно';
-  // руки, пропавшие из кадра, — отпускаем
-  for(const [id,g] of grabbers){if(id[0]==='h'&&+id.slice(1)>=lastHands.length){if(g.held)release(g);g.pinch=false;g.hand=null;g.open=false;g.hist=[];}}
+    const sz=dist(hp[0],hp[9])||1;
+    g.open=!pinch&&[8,12,16,20].every(k=>dist(hp[k],hp[0])>sz*1.5);
+    g.palm=palmOf(hp);g.track=t;
+  }
+  // руки, которых давно не видно, убираем; если рука пропала на резком движении — это бросок
+  for(const t of [...tracks]){
+    if(t.lastSeen===now)continue;
+    const g=grabbers.get('h'+t.id), gone=now-t.lastSeen;
+    if(g&&g.held&&g.speed>U*80&&gone>60)dropTrack(t,true);
+    else if(gone>300)dropTrack(t,false);
+  }
 }
 
 // ---------- касания (режим без камеры и для отладки) ----------
@@ -144,6 +239,10 @@ cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 
 // ---------- логика ----------
 function step(dt,now){
+  // между ответами модели (15–30 раз/с) плавно ведём курсор и скелет — на экране 60 к/с
+  const k=1-Math.exp(-dt*28);
+  for(const g of grabbers.values()){if(g.rx!==undefined){g.rx+=(g.x-g.rx)*k;g.ry+=(g.y-g.ry)*k;}}
+  for(const t of tracks){if(t.disp&&t.pts)for(let i=0;i<21;i++){t.disp[i].x+=(t.pts[i].x-t.disp[i].x)*k;t.disp[i].y+=(t.pts[i].y-t.disp[i].y)*k;}}
   // испуг от быстрой раскрытой ладони
   for(const g of grabbers.values()){
     if(g.open&&g.palm&&g.speed>U*90){
@@ -154,7 +253,7 @@ function step(dt,now){
   for(const c of creatures){
     c.t+=dt;c.squash=Math.max(0,c.squash-dt*3);c.scared=Math.max(0,c.scared-dt);
     if(c.state==='held'){
-      const g=c.heldBy;c.x+=(g.x-c.x)*Math.min(1,dt*25);c.y+=(g.y+c.size*.3-c.y)*Math.min(1,dt*25);c.lift=Math.min(1,c.lift+dt*6);continue;
+      const g=c.heldBy;c.x+=(g.rx-c.x)*Math.min(1,dt*30);c.y+=(g.ry+c.size*.3-c.y)*Math.min(1,dt*30);c.lift=Math.min(1,c.lift+dt*6);continue;
     }
     c.lift=Math.max(0,c.lift-dt*5);
     if(c.state==='fly'){
@@ -227,14 +326,15 @@ function drawCreature(c){
 const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 function drawHands(){
   for(const g of grabbers.values()){
-    if(g.hand&&showSkel){
+    const h=g.track&&g.track.disp;
+    if(h&&showSkel){
       ctx.strokeStyle=g.open?'rgba(255,170,120,.7)':'rgba(255,255,255,.55)';ctx.lineWidth=2;ctx.beginPath();
-      for(const [a,b] of BONES){ctx.moveTo(g.hand[a].x,g.hand[a].y);ctx.lineTo(g.hand[b].x,g.hand[b].y);}ctx.stroke();
-      ctx.fillStyle='rgba(255,255,255,.8)';for(const k of [4,8,12,16,20]){ctx.beginPath();ctx.arc(g.hand[k].x,g.hand[k].y,3.5,0,7);ctx.fill();}
+      for(const [a,b] of BONES){ctx.moveTo(h[a].x,h[a].y);ctx.lineTo(h[b].x,h[b].y);}ctx.stroke();
+      ctx.fillStyle='rgba(255,255,255,.8)';ctx.beginPath();for(const k of [4,8,12,16,20]){ctx.moveTo(h[k].x+3.5,h[k].y);ctx.arc(h[k].x,h[k].y,3.5,0,7);}ctx.fill();
     }
-    if(g.hand||g.pinch){
+    if(h||g.pinch){
       ctx.strokeStyle=g.pinch?'#ffb84d':'rgba(255,255,255,.6)';ctx.lineWidth=g.pinch?4:2;
-      ctx.beginPath();ctx.arc(g.x,g.y,g.pinch?U*3:U*4.5,0,7);ctx.stroke();
+      ctx.beginPath();ctx.arc(g.rx,g.ry,g.pinch?U*3:U*4.5,0,7);ctx.stroke();
     }
   }
 }
@@ -254,8 +354,13 @@ function draw(t){
 let last=performance.now();
 function loop(now){
   const dt=Math.min(.05,(now-last)/1000);last=now;
-  try{processHands(now);}catch(e){console.warn(e);}
+  try{pumpDetection(now);}catch(e){console.warn(e);}
   step(dt,now/1000);draw(now/1000);
+  if(stream&&now-lastStat>500&&(wReady||landmarker)){ // статус — 2 раза в секунду, не каждый кадр
+    const sec=(now-lastStat)/1000;detFps=Math.round(detCount/sec);
+    const n=tracks.length;$('status').textContent=(n?n+(n===1?' рука':' руки'):'рук не видно')+' · '+detFps+' к/с · '+detMode;
+    detCount=0;detMs=0;lastStat=now;
+  }
   requestAnimationFrame(loop);
 }
 
