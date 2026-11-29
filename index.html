@@ -3,507 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Живой стол — прототип</title>
+<meta name="theme-color" content="#120e0b">
+<meta name="screen-orientation" content="landscape">
+<meta name="x5-orientation" content="landscape">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Живой стол</title>
 <style>
+  :root{--accent:#ffb84d;--glass:rgba(0,0,0,.55)}
   html,body{margin:0;height:100%;background:#111;overflow:hidden;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
   video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#2b2420}
   video.mirror{transform:scaleX(-1)}
   canvas{position:fixed;inset:0;width:100%;height:100%}
-  #hud{position:fixed;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;align-items:center;pointer-events:none}
-  .pill{background:rgba(0,0,0,.55);padding:8px 14px;border-radius:999px;font-weight:700;font-size:17px}
-  #status{font-size:13px;font-weight:500;opacity:.85}
-  #controls{position:fixed;bottom:max(14px,env(safe-area-inset-bottom));left:12px;right:30%;display:flex;flex-wrap:wrap;gap:8px}
+  [hidden]{display:none!important}
+  #hud{position:fixed;top:max(10px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));display:flex;justify-content:space-between;align-items:flex-start;gap:8px;pointer-events:none}
+  .pill{background:var(--glass);padding:7px 13px;border-radius:999px;font-weight:700;font-size:16px;white-space:nowrap}
+  #status{font-size:12px;font-weight:500;opacity:.85}
+  #controls{position:fixed;bottom:max(10px,env(safe-area-inset-bottom));left:max(12px,env(safe-area-inset-left));display:flex;gap:8px}
   button{font:inherit;border:0;border-radius:14px;padding:12px 16px;font-weight:700;cursor:pointer;min-height:44px}
-  #controls button{background:rgba(0,0,0,.55);color:#fff;font-size:14px}
-  #start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 30%,#3a2d24,#120e0b);padding:24px}
-  .card{max-width:420px;text-align:left}
-  .card h1{font-size:40px;line-height:1.05;margin:0 0 12px}
-  .card p{opacity:.85;line-height:1.5;margin:0 0 10px;font-size:16px}
-  .card ul{padding-left:20px;margin:0 0 18px;line-height:1.55;opacity:.9}
-  .primary{background:#ffb84d;color:#2a1a08;width:100%;font-size:18px;margin-bottom:10px}
+  #controls button{background:var(--glass);color:#fff;font-size:14px;padding:8px 13px;min-height:40px}
+  #legend{position:fixed;bottom:max(10px,env(safe-area-inset-bottom));right:max(12px,env(safe-area-inset-right));max-width:46%;background:var(--glass);border-radius:14px;padding:8px 12px;font-size:12px;line-height:1.5;text-align:right;pointer-events:none}
+  .screen{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 16px max(16px,env(safe-area-inset-left));overflow:auto;box-sizing:border-box}
+  #start{background:radial-gradient(circle at 50% 30%,#3a2d24,#120e0b)}
+  #menu,#over{background:rgba(18,14,11,.86)}
+  .card{max-width:560px;margin:auto}
+  .card h1{font-size:38px;line-height:1.05;margin:0 0 10px}
+  .card p{opacity:.85;line-height:1.5;margin:0 0 10px;font-size:15px}
+  .primary{background:var(--accent);color:#2a1a08;width:100%;font-size:18px;margin-bottom:10px}
   .secondary{background:rgba(255,255,255,.12);color:#fff;width:100%;font-size:15px}
   #err{color:#ff9b8a;font-size:14px;margin-top:12px;line-height:1.4}
+  .wrap{width:100%;max-width:960px;margin:auto}
+  .wrap h2{margin:0 0 12px;font-size:24px}
+  .modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+  .mode{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:14px 16px;text-align:left;color:#fff;display:block;width:100%}
+  .mode .ic{font-size:30px;line-height:1}
+  .mode h3{margin:8px 0 4px;font-size:19px}
+  .mode p{margin:0;font-size:13px;opacity:.8;line-height:1.4;font-weight:500}
+  .mode.main{border-color:var(--accent);background:rgba(255,184,77,.15)}
+  .mode .tag{display:inline-block;background:var(--accent);color:#2a1a08;border-radius:999px;font-size:11px;padding:2px 8px;margin-left:6px;vertical-align:middle}
+  #over .card{text-align:center;max-width:420px}
+  #over h1{font-size:34px}
+  .row{display:flex;gap:10px}
+  .row button{flex:1}
+  #rotate{display:none;position:fixed;inset:0;z-index:50;background:#120e0b;align-items:center;justify-content:center;flex-direction:column;gap:16px;text-align:center;padding:24px;font-size:18px;line-height:1.4}
+  #rotate .ph{font-size:64px;animation:rot 1.8s ease-in-out infinite}
+  @keyframes rot{0%,25%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+  @media (orientation:portrait){body.playing #rotate{display:flex}}
+  @media (max-height:430px){.card h1{font-size:28px}.card p{font-size:14px;margin-bottom:6px}.mode{padding:10px 12px}.mode h3{margin:4px 0 2px;font-size:17px}.mode p{font-size:12px}}
 </style>
 </head>
 <body>
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
-<div id="hud" hidden><div class="pill">🏠 <span id="score">0</span></div><div class="pill" id="status">загрузка…</div></div>
-<div id="controls" hidden><button id="flip">📷 Камера</button><button id="skel">Скелет</button><button id="qual">Качество</button></div>
-<div id="start"><div class="card">
+<div id="hud" hidden><div class="pill" id="score">—</div><div class="pill" id="status">загрузка…</div></div>
+<div id="controls" hidden><button id="menuBtn">☰ Режимы</button><button id="flip">📷</button><button id="skel">✋ Скелет</button><button id="qual">⚙</button></div>
+<div id="legend" hidden></div>
+
+<div id="start" class="screen"><div class="card">
   <h1>Живой стол</h1>
-  <p>Поставь телефон на подставку так, чтобы задняя камера смотрела на стол, а руки были в кадре.</p>
-  <ul>
-    <li><b>Щипок</b> большим и любым пальцем или <b>сжать горсть/кулак</b> над человечком — схватить</li>
-    <li>Все пальцы и ладонь <b>толкают</b> — сгоняй рукой, загораживай путь, резко щёлкни — отлетит</li>
-    <li>Резко разожми на ходу — <b>бросок</b>, врежется в стену — закружится</li>
-    <li>Отнеси человечка <b>в домик</b> — очко</li>
-    <li>Быстро махни раскрытой ладонью — все <b>разбегутся</b></li>
-  </ul>
+  <p>Поставь телефон <b>горизонтально</b> на подставку так, чтобы задняя камера смотрела на стол, а руки были в кадре.</p>
+  <p>Хватай щипком или кулаком, толкай пальцами, колдуй жестами.</p>
   <button class="primary" id="go">Включить камеру</button>
   <button class="secondary" id="touch">Играть пальцем по экрану (без камеры)</button>
   <div id="err"></div>
 </div></div>
 
-<script type="module">
-const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
-const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+<div id="menu" class="screen" hidden><div class="wrap">
+  <h2>Выбери режим</h2>
+  <div class="modes">
+    <button class="mode main" data-mode="siege"><div class="ic">🏰</div><h3>Осада <span class="tag">главный</span></h3>
+      <p>Гоблины тащат жителей. Хватай и швыряй врагов, сбивай одних другими, прячь жителей в домики, колдуй.</p></button>
+    <button class="mode" data-mode="magic"><div class="ic">🔮</div><h3>Магия</h3>
+      <p>Тир на минуту. Цвет призрака подсказывает, какое заклинание нужно. Учит жестам.</p></button>
+    <button class="mode" data-mode="football"><div class="ic">⚽</div><h3>Футбол</h3>
+      <p>Бей мяч пальцами и ладонью в ворота мимо вратаря. Минута на голы.</p></button>
+    <button class="mode" data-mode="village"><div class="ic">🏡</div><h3>Деревня</h3>
+      <p>Спокойно: человечки гуляют по столу, относи их в домик.</p></button>
+  </div>
+</div></div>
 
-const video = document.getElementById('v'), cv = document.getElementById('c'), ctx = cv.getContext('2d');
-const $ = id => document.getElementById(id);
-let W=0,H=0,DPR=1,U=1; // U = базовая единица размера
-// ---------- уровни качества ----------
-// hands:1 — главная экономия: при numHands:2 и одной руке в кадре модель КАЖДЫЙ кадр
-// заново ищет вторую ладонь (тяжёлый детектор). С одной рукой детектор почти не запускается.
-const QUALITY=[
-  {name:'низкое', cam:[640,480], det:448,hands:1,hz:15,dpr:1,   fps:30},
-  {name:'среднее',cam:[960,540], det:512,hands:1,hz:20,dpr:1.25,fps:60},
-  {name:'высокое',cam:[1280,720],det:640,hands:2,hz:30,dpr:1.5, fps:60}];
-// размер кадра для модели почти не влияет на скорость (сеть всё равно ужимает до 192–224 px),
-// но от него зависит, насколько чётко видна рука — мелкий кадр = потеря руки
-function guessLevel(){
-  const c=navigator.hardwareConcurrency||4,m=navigator.deviceMemory||4;
-  if(c<=4||m<=2)return 0; if(c<=6||m<=4)return 1; return 2;
-}
-let qAuto=true,qLevel=guessLevel();
-try{const v=localStorage.getItem('zs-quality');if(v!==null&&v!=='auto'&&QUALITY[+v]){qAuto=false;qLevel=+v;}}catch(e){}
-let Q=QUALITY[qLevel];
-function resize(){DPR=Math.min(Q.dpr,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);U=Math.min(W,H)/100;}
-addEventListener('resize',resize);resize();
+<div id="over" class="screen" hidden><div class="card">
+  <h1 id="overTitle">Конец</h1>
+  <p id="overText"></p>
+  <div class="row"><button class="primary" id="again">Ещё раз</button><button class="secondary" id="toMenu">Режимы</button></div>
+</div></div>
 
-// ---------- звук ----------
-let ac=null;
-function blip(f=600,d=.08,type='sine',vol=.15){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.setValueAtTime(f,ac.currentTime);o.frequency.exponentialRampToValueAtTime(f*1.6,ac.currentTime+d);g.gain.setValueAtTime(vol,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d);}catch(e){}}
+<div id="rotate"><div class="ph">📱</div><div>Поверни телефон горизонтально</div></div>
 
-// ---------- мир ----------
-const COLORS=[[255,120,90],[90,180,255],[140,220,110],[255,200,70],[200,130,255],[255,140,190]];
-const house={get x(){return W-U*16},get y(){return H-U*20},get r(){return U*11}};
-let creatures=[], particles=[], score=0, spawnQueue=0;
-function spawn(){
-  const side=Math.floor(Math.random()*4);
-  const x=side===0?-20:side===1?W+20:Math.random()*W, y=side===2?-20:side===3?H+20:Math.random()*H;
-  const c=COLORS[Math.floor(Math.random()*COLORS.length)];
-  creatures.push({x,y,vx:0,vy:0,tx:W*(.15+Math.random()*.6),ty:H*(.2+Math.random()*.55),state:'walk',col:c,t:Math.random()*10,
-    size:U*(4.2+Math.random()*1.4),dizzy:0,scared:0,lift:0,heldBy:null,retarget:2+Math.random()*3,squash:0});
-}
-for(let i=0;i<5;i++)spawn();
-
-function poof(x,y,col,n=14){for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,s=U*(20+Math.random()*40);particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:.6+Math.random()*.4,col});}}
-
-// ---------- "хваталки": руки и пальцы по экрану ----------
-const grabbers=new Map(); // id -> {x,y,pinch,held,hist:[],seen}
-function grabber(id){let g=grabbers.get(id);if(!g){g={id,x:0,y:0,rx:undefined,ry:undefined,pinch:false,held:null,hist:[],seen:0,open:false,speed:0,track:null};grabbers.set(id,g);}return g;}
-function updateGrabber(g,x,y,pinch,now,radius){
-  // скорость — по последним ~120 мс, а не по числу кадров (частота трекинга плавает)
-  g.hist.push({x,y,t:now});while(g.hist.length>2&&now-g.hist[0].t>120)g.hist.shift();
-  const h0=g.hist[0],dt=(now-h0.t)/1000;g.vx=dt>0.01?(x-h0.x)/dt:0;g.vy=dt>0.01?(y-h0.y)/dt:0;g.speed=Math.hypot(g.vx,g.vy);
-  if(g.rx===undefined||g.id[0]==='p'){g.rx=x;g.ry=y;}
-  g.x=x;g.y=y;g.seen=now;
-  if(pinch&&!g.pinch)g.gripAt=now;
-  // ищем человечка в момент хвата и ещё 0,3 с после — не обязательно попасть идеально в кадр
-  if(pinch&&!g.held&&now-g.gripAt<300){
-    let best=null,bd=radius||U*14;
-    for(const c of creatures){if(c.heldBy)continue;const d=Math.hypot(c.x-x,c.y-y);if(d-c.size<bd){bd=d-c.size;best=c;}}
-    if(best){best.heldBy=g;best.state='held';best.dizzy=0;g.held=best;blip(700,.07,'triangle');}
-  }
-  if(!pinch&&g.pinch){release(g);g.mode=null;}
-  g.pinch=pinch;
-}
-function release(g){
-  const c=g.held;if(!c)return;g.held=null;c.heldBy=null;
-  const max=U*400;let vx=g.vx||0,vy=g.vy||0;const s=Math.hypot(vx,vy);if(s>max){vx*=max/s;vy*=max/s;}
-  if(Math.hypot(c.x-house.x,c.y-house.y)<house.r&&s<U*120){deliver(c);return;}
-  if(s>U*60){c.state='fly';c.vx=vx;c.vy=vy;blip(400,.12,'sawtooth',.08);} else {c.state='walk';c.squash=1;blip(300,.06);}
-}
-function deliver(c){score++;$('score').textContent=score;poof(house.x,house.y-U*4,c.col,22);creatures.splice(creatures.indexOf(c),1);spawnQueue+=1;blip(880,.15,'sine',.2);setTimeout(()=>blip(1320,.15,'sine',.15),110);}
-
-// ---------- руки через MediaPipe (в отдельном потоке) ----------
-let landmarker=null, worker=null, wReady=false, wBusy=false, wSentAt=0, detMode='';
-let mirror=false, facing='environment', stream=null, showSkel=true;
-let detCount=0, detMs=0;
-const detCanvas=document.createElement('canvas'), detCtx=detCanvas.getContext('2d');
-function camConstraints(){return {facingMode:facing,width:{ideal:Q.cam[0]},height:{ideal:Q.cam[1]},frameRate:{ideal:30,max:30}};}
-async function startCamera(){
-  if(stream)stream.getTracks().forEach(t=>t.stop());
-  stream=await navigator.mediaDevices.getUserMedia({video:camConstraints(),audio:false});
-  video.srcObject=stream;await video.play();
-  mirror=facing==='user';video.classList.toggle('mirror',mirror);
-  dropAllTracks();
-}
-function initHands(){
-  $('status').textContent='загружаю модель рук…';
-  return new Promise(resolve=>{
-    let done=false;
-    const fallback=async why=>{
-      if(done)return;done=true;console.warn('воркер не завёлся:',why);
-      try{worker&&worker.terminate();}catch(e){}worker=null;wReady=false;
-      try{await initHandsMain();}catch(e){$('status').textContent='модель не загрузилась: '+e.message;}
-      resolve();
-    };
-    try{worker=new Worker('hands-worker.js');}catch(e){fallback(e.message);return;}
-    worker.onerror=e=>fallback(e.message||'ошибка воркера');
-    worker.onmessage=e=>{
-      const m=e.data;
-      if(m.type==='ready'){done=true;wReady=true;detMode=m.delegate+' · поток';$('status').textContent='покажи руки 🖐';resolve();}
-      else if(m.type==='error')fallback(m.message);
-      else if(m.type==='hands'){wBusy=false;detCount++;detMs+=m.ms;onHands(m.hands);}
-    };
-    worker.postMessage({type:'init',mp:MP,model:MODEL,numHands:Q.hands});
-  });
-}
-async function initHandsMain(){ // запасной вариант — в главном потоке
-  const {FilesetResolver,HandLandmarker}=await import(MP+'/vision_bundle.mjs');
-  const fs=await FilesetResolver.forVisionTasks(MP+"/wasm");
-  const opts=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numHands:Q.hands,minHandDetectionConfidence:.4,minHandPresenceConfidence:.4,minTrackingConfidence:.4});
-  try{landmarker=await HandLandmarker.createFromOptions(fs,opts('GPU'));detMode='GPU';}catch(e){landmarker=await HandLandmarker.createFromOptions(fs,opts('CPU'));detMode='CPU';}
-  $('status').textContent='покажи руки 🖐';
-}
-function detSize(){const vw=video.videoWidth,vh=video.videoHeight;if(!vw||!vh)return null;return [Q.det,Math.round(Q.det*vh/vw)];}
-function drawDetCanvas(dw,dh){
-  if(detCanvas.width!==dw||detCanvas.height!==dh){detCanvas.width=dw;detCanvas.height=dh;}
-  detCtx.drawImage(video,0,0,dw,dh);
-}
-// уменьшенный кадр для модели: сразу через createImageBitmap (без рисования на главном потоке),
-// если браузер не умеет масштабировать — через маленький canvas
-let bmpResize=true;
-async function grabBitmap(dw,dh){
-  if(bmpResize){
-    try{const b=await createImageBitmap(video,{resizeWidth:dw,resizeHeight:dh,resizeQuality:'low'});
-      if(b.width===dw)return b;b.close();}catch(e){}
-    bmpResize=false;
-  }
-  drawDetCanvas(dw,dh);return createImageBitmap(detCanvas);
-}
-let lastTs=0;
-function detInterval(){ // рук не видно — ищем реже: меньше нагрев, телефон не сбрасывает частоты
-  const base=1000/Q.hz;return tracks.length?base:Math.max(base,100);
-}
-function pumpDetection(now){
-  if(!stream||video.readyState<2||document.hidden)return;
-  if(now-wSentAt<detInterval())return;
-  const sz=detSize();if(!sz)return;
-  const ts=Math.max(now,lastTs+1);
-  if(worker&&wReady){
-    if(wBusy&&now-wSentAt<1500)return; // ждём ответ (или считаем кадр потерянным)
-    wBusy=true;wSentAt=now;lastTs=ts;
-    grabBitmap(sz[0],sz[1]).then(bitmap=>{worker.postMessage({type:'frame',bitmap,ts},[bitmap]);}).catch(()=>{wBusy=false;});
-  }else if(landmarker){
-    wSentAt=now;lastTs=ts;drawDetCanvas(sz[0],sz[1]);const t0=performance.now();
-    const res=landmarker.detectForVideo(detCanvas,ts);
-    detCount++;detMs+=performance.now()-t0;
-    onHands((res.landmarks||[]));
-  }
-}
-
-// One Euro — убирает дрожание в покое, но почти не тормозит быстрые движения
-function oneEuro(minCut,beta){
-  let x=null,dx=0,t=0;
-  const a=(cut,dt)=>{const r=2*Math.PI*cut*dt;return r/(r+1);};
-  return (v,now)=>{
-    if(x===null){x=v;t=now;return v;}
-    const dt=Math.max(1e-3,(now-t)/1000);t=now;
-    const d=(v-x)/dt;dx+=a(1,dt)*(d-dx);
-    x+=a(minCut+beta*Math.abs(dx),dt)*(v-x);return x;
-  };
-}
-const tracks=[]; let trackSeq=0;
-function newTrack(){
-  const f=[];for(let i=0;i<21;i++)f.push([oneEuro(1.5,.02),oneEuro(1.5,.02)]);
-  const t={id:trackSeq++,f,pts:null,disp:null,lastSeen:0,pinchR:1,curl:1.3,pinchK:8,vel:null,prev:null,raw:null};tracks.push(t);return t;
-}
-function dropTrack(t,throwIt){
-  const g=grabbers.get('h'+t.id);
-  if(g){if(g.held){if(!throwIt){g.vx=g.vy=0;}release(g);}grabbers.delete(g.id);}
-  tracks.splice(tracks.indexOf(t),1);
-}
-function dropAllTracks(){while(tracks.length)dropTrack(tracks[0],false);}
-function toScreen(p){ // нормализованные координаты видео -> экран (с учётом object-fit:cover)
-  const vw=video.videoWidth||1,vh=video.videoHeight||1,s=Math.max(W/vw,H/vh),ox=(W-vw*s)/2,oy=(H-vh*s)/2;
-  let x=p.x*vw*s+ox;const y=p.y*vh*s+oy;if(mirror)x=W-x;return {x,y};
-}
-const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
-function palmOf(h){return {x:(h[0].x+h[5].x+h[17].x)/3,y:(h[0].y+h[5].y+h[17].y)/3};}
-function onHands(rawHands){
-  const now=performance.now();
-  const vw=video.videoWidth||1,vh=video.videoHeight||1;
-  const hands=rawHands.map(l=>{const s=l.map(toScreen);return {raw:l,s,palm:palmOf(s)};});
-  // сопоставляем найденные руки с уже известными по положению ладони
-  const pairs=[];
-  tracks.forEach((t,ti)=>hands.forEach((h,hi)=>{if(t.pts)pairs.push({ti,hi,d:dist(palmOf(t.pts),h.palm)});}));
-  pairs.sort((a,b)=>a.d-b.d);
-  const tUsed=new Set(),hUsed=new Set(),assign=[];
-  for(const p of pairs){if(tUsed.has(p.ti)||hUsed.has(p.hi)||p.d>U*40)continue;tUsed.add(p.ti);hUsed.add(p.hi);assign.push([tracks[p.ti],hands[p.hi]]);}
-  // второй проход: рука, ушедшая дальше порога (резкое движение / редкие кадры), достаётся оставшемуся треку
-  for(const p of pairs){if(tUsed.has(p.ti)||hUsed.has(p.hi)||p.d>U*90)continue;tUsed.add(p.ti);hUsed.add(p.hi);assign.push([tracks[p.ti],hands[p.hi]]);}
-  hands.forEach((h,hi)=>{if(!hUsed.has(hi)&&tracks.length<4)assign.push([newTrack(),h]);});
-  for(const [t,h] of assign){
-    t.pts=h.s.map((p,i)=>({x:t.f[i][0](p.x,now),y:t.f[i][1](p.y,now)}));
-    if(!t.disp)t.disp=t.pts.map(p=>({...p}));
-    t.lastSeen=now;
-    // щипок считаем в 3D (с глубиной), относительно размера ладони — меньше ложных срабатываний
-    const P=i=>({x:h.raw[i].x*vw,y:h.raw[i].y*vh,z:h.raw[i].z*vw});
-    const d3=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
-    const size=d3(P(0),P(9))||1;
-    // горсть/кулак: кончики пальцев близко к центру ладони
-    const pc=[0,5,9,13,17].map(P).reduce((a,b)=>({x:a.x+b.x/5,y:a.y+b.y/5,z:a.z+b.z/5}),{x:0,y:0,z:0});
-    const tipD=[8,12,16,20].map(k=>d3(P(k),pc)/size);
-    // берём САМЫЙ вытянутый палец: если хоть один выпрямлен (указываешь/тыкаешь) — это не кулак
-    const curl=Math.max(...tipD);
-    // щипок большим с ЛЮБЫМ пальцем — но только с тем, что не прижат к ладони
-    // (иначе большой палец, лежащий на поджатом среднем, считается щипком)
-    let r=9,bk=8;[8,12,16,20].forEach((k,i)=>{if(tipD[i]<.55)return;const v=d3(P(4),P(k))/size;if(v<r){r=v;bk=k;}});
-    t.pinchR+=(Math.min(r,2)-t.pinchR)*.6;t.pinchK=bk;
-    t.curl+=(curl-t.curl)*.6;
-    const g=grabber('h'+t.id),hp=t.pts;
-    const pinchOn=g.pinch?t.pinchR<.5:t.pinchR<.3, fistOn=g.pinch?t.curl<1.05:t.curl<.85; // гистерезис
-    const grip=pinchOn||fistOn;
-    if(grip&&!g.pinch)g.mode=fistOn&&!pinchOn?'fist':'pinch'; // способ фиксируем на весь захват
-    const palm=palmOf(hp), cen={x:(hp[0].x+hp[5].x+hp[9].x+hp[13].x+hp[17].x)/5,y:(hp[0].y+hp[5].y+hp[9].y+hp[13].y+hp[17].y)/5};
-    let px,py;
-    if(g.mode==='fist'){px=cen.x;py=cen.y;}
-    else{px=(hp[4].x+hp[bk].x)/2;py=(hp[4].y+hp[bk].y)/2;}
-    updateGrabber(g,px,py,grip,now,g.mode==='fist'?U*20:U*14);
-    const sz=dist(hp[0],hp[9])||1;
-    g.open=!grip&&[8,12,16,20].every(k=>dist(hp[k],hp[0])>sz*1.5);
-    g.palm=palm;g.track=t;
-    // скорость каждого кончика пальца и ладони — для толчков и щелчков
-    if(t.prev&&now>t.prevT){const dt=(now-t.prevT)/1000;
-      t.vel=COLL.map(k=>{const a=k<0?cen:hp[k],b=k<0?t.prevCen:t.prev[k];return {x:(a.x-b.x)/dt,y:(a.y-b.y)/dt};});}
-    t.prev=hp;t.prevCen=cen;t.prevT=now;t.cen=cen;t.size=sz;
-    t.ready=t.pinchR>.6&&t.curl>1.0; // рука не собирается хватать — можно толкаться
-  }
-  // руки, которых давно не видно, убираем; если рука пропала на резком движении — это бросок
-  for(const t of [...tracks]){
-    if(t.lastSeen===now)continue;
-    const g=grabbers.get('h'+t.id), gone=now-t.lastSeen;
-    if(g&&g.held&&g.speed>U*80&&gone>60)dropTrack(t,true);
-    else if(gone>450)dropTrack(t,false);
-  }
-}
-
-// ---------- касания (режим без камеры и для отладки) ----------
-cv.addEventListener('pointerdown',e=>{const g=grabber('p'+e.pointerId);g.hist=[];updateGrabber(g,e.clientX,e.clientY,true,performance.now());});
-cv.addEventListener('pointermove',e=>{const g=grabbers.get('p'+e.pointerId);if(g&&g.pinch)updateGrabber(g,e.clientX,e.clientY,true,performance.now());});
-const up=e=>{const g=grabbers.get('p'+e.pointerId);if(g){updateGrabber(g,e.clientX,e.clientY,false,performance.now());grabbers.delete(g.id);}};
-cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
-
-// ---------- толчки всей рукой ----------
-const COLL=[4,8,12,16,20,-1]; // кончики пальцев + центр ладони (-1)
-function handPush(dt,now){
-  for(const t of tracks){
-    if(!t.disp||!t.vel||now*1000-t.lastSeen>400)continue;
-    const g=grabbers.get('h'+t.id);
-    COLL.forEach((k,i)=>{
-      const pt=k<0?t.cen:t.disp[k], v=t.vel[i], sp=Math.hypot(v.x,v.y);
-      const cr=k<0?t.size*.45:U*1.6;
-      for(const c of creatures){
-        if(c.state==='held'||(c.kick||0)>0)continue;
-        let dx=c.x-pt.x,dy=c.y-pt.y,d=Math.hypot(dx,dy);const minD=c.size*.75+cr;
-        if(d<.5){const a=Math.random()*6.28;dx=Math.cos(a);dy=Math.sin(a);d=1;} // ровно в центре — толкаем в любую сторону
-        if(d>=minD)continue;
-        if(sp>U*160&&c.state!=='fly'){ // резкий щелчок/удар — улетает
-          const m=Math.min(1,U*380/sp);c.state='fly';c.vx=v.x*m+dx/d*U*30;c.vy=v.y*m+dy/d*U*30;
-          c.squash=1;c.kick=.35;c.dizzy=0;blip(260+Math.random()*80,.09,'square',.1);
-        }else if(t.ready||!g||!g.pinch){ // мягко выталкиваем: рукой можно сгонять и загораживать путь
-          c.x+=dx/d*(minD-d);c.y+=dy/d*(minD-d);
-          c.x=Math.max(c.size,Math.min(W-c.size,c.x));c.y=Math.max(c.size,Math.min(H-c.size,c.y));
-          if(c.state==='walk'&&(c.bump||0)<=0){c.bump=.6;c.tx=c.x+dx/d*U*25;c.ty=c.y+dy/d*U*25;c.retarget=1.5;}
-        }
-      }
-    });
-  }
-}
-// ---------- логика ----------
-function step(dt,now){
-  handPush(dt,now);
-  // между ответами модели (15–30 раз/с) плавно ведём курсор и скелет — на экране 60 к/с
-  const k=1-Math.exp(-dt*28);
-  for(const g of grabbers.values()){if(g.rx!==undefined){g.rx+=(g.x-g.rx)*k;g.ry+=(g.y-g.ry)*k;}}
-  for(const t of tracks){if(t.disp&&t.pts)for(let i=0;i<21;i++){t.disp[i].x+=(t.pts[i].x-t.disp[i].x)*k;t.disp[i].y+=(t.pts[i].y-t.disp[i].y)*k;}}
-  // испуг от быстрой раскрытой ладони
-  for(const g of grabbers.values()){
-    if(g.open&&g.palm&&g.speed>U*90){
-      for(const c of creatures){if(c.state!=='walk')continue;const dx=c.x-g.palm.x,dy=c.y-g.palm.y,d=Math.hypot(dx,dy);
-        if(d<U*30){if(c.scared<=0)blip(1000+Math.random()*300,.05,'square',.05);c.scared=1.2;c.tx=c.x+dx/d*U*35;c.ty=c.y+dy/d*U*35;}}
-    }
-  }
-  for(const c of creatures){
-    c.t+=dt;c.squash=Math.max(0,c.squash-dt*3);c.scared=Math.max(0,c.scared-dt);c.kick=Math.max(0,(c.kick||0)-dt);c.bump=Math.max(0,(c.bump||0)-dt);
-    if(c.state==='held'){
-      const g=c.heldBy;c.x+=(g.rx-c.x)*Math.min(1,dt*30);c.y+=(g.ry+c.size*.3-c.y)*Math.min(1,dt*30);c.lift=Math.min(1,c.lift+dt*6);continue;
-    }
-    c.lift=Math.max(0,c.lift-dt*5);
-    if(c.state==='fly'){
-      c.x+=c.vx*dt;c.y+=c.vy*dt;const f=Math.pow(.15,dt);c.vx*=f;c.vy*=f;
-      const r=c.size,sp=Math.hypot(c.vx,c.vy);let hit=false;
-      if(c.x<r){c.x=r;c.vx=Math.abs(c.vx)*.6;hit=true}if(c.x>W-r){c.x=W-r;c.vx=-Math.abs(c.vx)*.6;hit=true}
-      if(c.y<r){c.y=r;c.vy=Math.abs(c.vy)*.6;hit=true}if(c.y>H-r){c.y=H-r;c.vy=-Math.abs(c.vy)*.6;hit=true}
-      if(hit&&sp>U*80){c.dizzy=2.2;c.squash=1;poof(c.x,c.y,[255,255,255],6);blip(150,.1,'square',.12);}
-      if(Math.hypot(c.x-house.x,c.y-house.y)<house.r*.8&&sp<U*250){deliver(c);continue;}
-      if(sp<U*15){c.state=c.dizzy>0?'dizzy':'walk';c.squash=1;}
-      continue;
-    }
-    if(c.dizzy>0){c.dizzy-=dt;c.state='dizzy';if(c.dizzy<=0)c.state='walk';continue;}
-    // прогулка
-    c.retarget-=dt;
-    if(c.retarget<=0){c.retarget=2+Math.random()*4;c.tx=W*(.08+Math.random()*.84);c.ty=H*(.12+Math.random()*.76);}
-    const dx=c.tx-c.x,dy=c.ty-c.y,d=Math.hypot(dx,dy),spd=U*(c.scared>0?32:7);
-    if(d>2){c.vx=dx/d*spd;c.vy=dy/d*spd;c.x+=c.vx*dt;c.y+=c.vy*dt;}else{c.vx=c.vy=0;}
-  }
-  for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.9;p.vy*=.9;p.life-=dt;}
-  particles=particles.filter(p=>p.life>0);
-  if(spawnQueue>0&&creatures.length<7){spawnQueue--;setTimeout(spawn,900);}
-}
-
-// ---------- отрисовка ----------
-// всё неизменное рисуется один раз в маленькие canvas-спрайты, дальше — только drawImage
-function sprite(w,h,fn){const k=Math.max(1,DPR),c=document.createElement('canvas');c.width=Math.ceil(w*k);c.height=Math.ceil(h*k);const x=c.getContext('2d');x.scale(k,k);fn(x);return c;}
-let houseSpr=null;
-function buildHouse(){
-  const r=house.r,S=r*2+8,o=S/2;
-  const ring=sprite(S,S,x=>{x.strokeStyle='rgb(255,220,140)';x.lineWidth=3;x.setLineDash([8,8]);x.beginPath();x.arc(o,o,r,0,7);x.stroke();});
-  const body=sprite(S,S,x=>{
-    x.translate(o,o);
-    x.fillStyle='rgba(0,0,0,.25)';x.beginPath();x.ellipse(0,r*.55,r*.9,r*.25,0,0,7);x.fill();
-    const w=r*.9,h=r*.6;
-    x.fillStyle='#f4e2c4';x.fillRect(-w/2,-h*.2,w,h*.75);
-    x.fillStyle='#d4563a';x.beginPath();x.moveTo(-w*.62,-h*.15);x.lineTo(0,-h*.95);x.lineTo(w*.62,-h*.15);x.closePath();x.fill();
-    x.fillStyle='#6b3f22';x.fillRect(-w*.12,h*.12,w*.24,h*.43);
-    x.fillStyle='#ffe28a';x.fillRect(w*.18,0,w*.18,w*.16);
-  });
-  houseSpr={ring,body,S,r,dpr:DPR};
-}
-function drawHouse(t){
-  if(!houseSpr||houseSpr.r!==house.r||houseSpr.dpr!==DPR)buildHouse();
-  const {x,y}=house,{S}=houseSpr;
-  ctx.globalAlpha=.35+.2*Math.sin(t*3);ctx.drawImage(houseSpr.ring,x-S/2,y-S/2,S,S);ctx.globalAlpha=1;
-  ctx.drawImage(houseSpr.body,x-S/2,y-S/2,S,S);
-}
-function bodySprite(c){
-  if(c.spr&&c.spr.dpr===DPR)return c.spr;
-  const s=c.size,p=Math.ceil(s*1.1),col=c.col;
-  const cnv=sprite(p*2,p*2,x=>{
-    const gr=x.createRadialGradient(p-s*.3,p-s*.35,s*.1,p,p,s*1.1);
-    gr.addColorStop(0,`rgb(${col.map(v=>Math.min(255,v+70))})`);gr.addColorStop(1,`rgb(${col.map(v=>v*.7|0)})`);
-    x.fillStyle=gr;x.beginPath();x.ellipse(p,p,s,s*.95,0,0,7);x.fill();
-  });
-  return c.spr={cnv,p,dpr:DPR,leg:`rgb(${col.map(v=>v*.55|0)})`};
-}
-let starSpr=null;
-function star(){return starSpr||(starSpr=sprite(32,32,x=>{x.fillStyle='#ffe066';x.beginPath();
-  for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,r=i%2?6:15;x.lineTo(16+Math.cos(a)*r,16+Math.sin(a)*r);}x.closePath();x.fill();}));}
-function drawCreature(c){
-  const {x,y,size:s,col}=c, lift=c.lift*s*1.2, bob=c.state==='walk'&&(c.vx||c.vy)?Math.abs(Math.sin(c.t*12))*s*.12:0;
-  const sq=1+c.squash*.25*Math.sin(c.squash*12);
-  // тень
-  ctx.fillStyle='rgba(0,0,0,'+(.35-c.lift*.15)+')';ctx.beginPath();ctx.ellipse(x,y+s*.85,s*(.85+c.lift*.3),s*.28,0,0,7);ctx.fill();
-  const by=y-lift-bob;
-  // ножки
-  const sp=bodySprite(c);
-  ctx.strokeStyle=sp.leg;ctx.lineWidth=s*.18;ctx.lineCap='round';
-  const leg=c.state==='held'?Math.sin(c.t*25)*s*.3:c.state==='walk'?Math.sin(c.t*12)*s*.2:0;
-  ctx.beginPath();ctx.moveTo(x-s*.35,by+s*.5);ctx.lineTo(x-s*.35+leg,by+s*.95);ctx.moveTo(x+s*.35,by+s*.5);ctx.lineTo(x+s*.35-leg,by+s*.95);ctx.stroke();
-  // тело
-  ctx.drawImage(sp.cnv,x-sp.p/sq,by-sp.p*sq,sp.p*2/sq,sp.p*2*sq);
-  // глаза
-  const look=Math.hypot(c.vx,c.vy)>1?{x:c.vx/Math.hypot(c.vx,c.vy),y:c.vy/Math.hypot(c.vx,c.vy)}:{x:0,y:0};
-  for(const sgn of [-1,1]){
-    const ex=x+sgn*s*.33,ey=by-s*.15;
-    ctx.fillStyle='#fff';ctx.beginPath();ctx.ellipse(ex,ey,s*.24,c.scared>0||c.state==='held'?s*.3:s*.26,0,0,7);ctx.fill();
-    ctx.fillStyle='#1b1b1b';
-    if(c.state==='dizzy'){ctx.lineWidth=s*.06;ctx.strokeStyle='#1b1b1b';ctx.beginPath();ctx.moveTo(ex-s*.1,ey-s*.1);ctx.lineTo(ex+s*.1,ey+s*.1);ctx.moveTo(ex+s*.1,ey-s*.1);ctx.lineTo(ex-s*.1,ey+s*.1);ctx.stroke();}
-    else{ctx.beginPath();ctx.arc(ex+look.x*s*.08,ey+look.y*s*.08,s*.11,0,7);ctx.fill();}
-  }
-  // рот
-  ctx.strokeStyle='#1b1b1b';ctx.lineWidth=s*.07;ctx.beginPath();
-  if(c.state==='held'||c.scared>0){ctx.ellipse(x,by+s*.35,s*.12,s*.15,0,0,7);ctx.stroke();}
-  else{ctx.arc(x,by+s*.22,s*.2,.2*Math.PI,.8*Math.PI);ctx.stroke();}
-  // звёздочки
-  if(c.state==='dizzy'){const st=star(),z=s*.6;
-    for(let i=0;i<3;i++){const a=c.t*4+i*2.09;ctx.drawImage(st,x+Math.cos(a)*s*.9-z/2,by-s*1.3+Math.sin(a)*s*.25-z/2,z,z);}}
-  if(c.scared>0&&c.state==='walk'){ctx.fillStyle='#fff';ctx.font=`bold ${s*.8}px sans-serif`;ctx.textAlign='center';ctx.fillText('!',x,by-s*1.25);}
-}
-const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-function drawHands(){
-  for(const g of grabbers.values()){
-    const h=g.track&&g.track.disp;
-    if(h&&!showSkel){ctx.fillStyle='rgba(255,255,255,.75)';ctx.beginPath();for(const k of [4,8,12,16,20]){ctx.moveTo(h[k].x+4,h[k].y);ctx.arc(h[k].x,h[k].y,4,0,7);}ctx.fill();}
-    if(h&&showSkel){
-      ctx.strokeStyle=g.open?'rgba(255,170,120,.7)':'rgba(255,255,255,.55)';ctx.lineWidth=2;ctx.beginPath();
-      for(const [a,b] of BONES){ctx.moveTo(h[a].x,h[a].y);ctx.lineTo(h[b].x,h[b].y);}ctx.stroke();
-      ctx.fillStyle='rgba(255,255,255,.8)';ctx.beginPath();for(const k of [4,8,12,16,20]){ctx.moveTo(h[k].x+3.5,h[k].y);ctx.arc(h[k].x,h[k].y,3.5,0,7);}ctx.fill();
-    }
-    if(h||g.pinch){
-      ctx.strokeStyle=g.pinch?'#ffb84d':'rgba(255,255,255,.6)';ctx.lineWidth=g.pinch?4:2;
-      const rr=g.pinch?(g.mode==='fist'?U*7:U*3):U*4.5;
-      ctx.beginPath();ctx.arc(g.rx,g.ry,rr,0,7);ctx.stroke();
-    }
-  }
-}
-function draw(t){
-  ctx.clearRect(0,0,W,H);
-  if(!stream){ // режим без камеры — "стол"
-    const gr=ctx.createLinearGradient(0,0,W,H);gr.addColorStop(0,'#8a5a3a');gr.addColorStop(1,'#5c3a24');ctx.fillStyle=gr;ctx.fillRect(0,0,W,H);
-    ctx.strokeStyle='rgba(0,0,0,.08)';ctx.lineWidth=2;for(let y=20;y<H;y+=46){ctx.beginPath();ctx.moveTo(0,y);ctx.bezierCurveTo(W*.3,y+8,W*.7,y-8,W,y+4);ctx.stroke();}
-  }
-  drawHouse(t);
-  const sorted=[...creatures].sort((a,b)=>(a.y+a.lift*1000)-(b.y+b.lift*1000));
-  for(const c of sorted)drawCreature(c);
-  for(const p of particles){ctx.globalAlpha=Math.max(0,Math.min(1,p.life));ctx.fillStyle=p.cs||(p.cs=`rgb(${p.col})`);ctx.beginPath();ctx.arc(p.x,p.y,U*.9*p.life+1,0,7);ctx.fill();}
-  ctx.globalAlpha=1;
-  drawHands();
-}
-
-let last=performance.now(), frames=0, statT=performance.now(), badWins=0;
-function loop(now){
-  requestAnimationFrame(loop);
-  try{pumpDetection(now);}catch(e){console.warn(e);}
-  // на экранах 90/120 Гц не рисуем лишнего; на низком качестве — 30 к/с
-  if(now-last<1000/Q.fps-2)return;
-  const dt=Math.min(.05,(now-last)/1000);last=now;frames++;
-  step(dt,now/1000);draw(now/1000);
-  if(now-statT>=1000)stats(now);
-}
-function stats(now){
-  const sec=(now-statT)/1000,rfps=Math.round(frames/sec),dfps=Math.round(detCount/sec),dms=detCount?detMs/detCount:0;
-  frames=0;detCount=0;detMs=0;statT=now;
-  if(!stream||!(wReady||landmarker))return;
-  const n=tracks.length;
-  $('status').textContent=(n?n+(n===1?' рука':' руки'):'рук не видно')+' · трекинг '+dfps+' · экран '+rfps;
-  // авто: если не тянет 3 секунды подряд — понижаем качество
-  if(!qAuto||qLevel===0||document.hidden)return;
-  const bad=rfps<Q.fps*.7||dms>1000/Q.hz*1.3;
-  badWins=bad?badWins+1:0;
-  if(badWins>=3){badWins=0;setQuality(qLevel-1,true);}
-}
-function qualLabel(){$('qual').textContent='⚙ '+(qAuto?'авто: '+Q.name:Q.name);}
-function setQuality(level,auto){
-  const prev=Q;qLevel=level;qAuto=auto;Q=QUALITY[level];
-  try{localStorage.setItem('zs-quality',auto?'auto':String(level));}catch(e){}
-  resize();qualLabel();
-  if(Q.hands!==prev.hands){
-    if(worker&&wReady)worker.postMessage({type:'opts',numHands:Q.hands});
-    if(landmarker)landmarker.setOptions({numHands:Q.hands}).catch(()=>{});
-  }
-  const tr=stream&&stream.getVideoTracks()[0];
-  if(tr&&(Q.cam[0]!==prev.cam[0]))tr.applyConstraints(camConstraints()).catch(()=>{});
-}
-qualLabel();
-
-function showGame(){$('start').hidden=true;$('start').style.display='none';$('hud').hidden=false;requestAnimationFrame(loop);}
-$('go').onclick=async()=>{
-  blip(500,.05);
-  if(!navigator.mediaDevices?.getUserMedia){$('err').textContent='Камера недоступна. Открой страницу по https:// (не из файла и не внутри чата).';return;}
-  try{await startCamera();}catch(e){$('err').textContent='Не удалось включить камеру: '+e.message+'. Нужен https и разрешение на камеру.';return;}
-  showGame();$('controls').hidden=false;
-  try{await initHands();}catch(e){$('status').textContent='модель не загрузилась: '+e.message;}
-};
-$('touch').onclick=()=>{blip(500,.05);showGame();$('status').textContent='режим пальцем';};
-$('flip').onclick=async()=>{facing=facing==='environment'?'user':'environment';try{await startCamera();}catch(e){$('status').textContent='не вышло сменить камеру';}};
-$('qual').onclick=()=>{ // авто → низкое → среднее → высокое → авто
-  if(qAuto)setQuality(0,false);else if(qLevel<2)setQuality(qLevel+1,false);else setQuality(guessLevel(),true);
-};
-$('skel').onclick=()=>{showSkel=!showSkel;$('skel').style.opacity=showSkel?1:.5;};
-</script>
+<script type="module" src="game.js"></script>
 </body>
 </html>
