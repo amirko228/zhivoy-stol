@@ -17,9 +17,10 @@ async function init(mp, model, numHands) {
     baseOptions: { modelAssetPath: model, delegate: d },
     runningMode: 'VIDEO',
     numHands: numHands || 2,
-    minHandDetectionConfidence: 0.5,
-    minHandPresenceConfidence: 0.5,
-    minTrackingConfidence: 0.5,
+    // чуть ниже стандартных порогов: рука реже «теряется» на столе и при движении
+    minHandDetectionConfidence: 0.4,
+    minHandPresenceConfidence: 0.4,
+    minTrackingConfidence: 0.4,
   });
   let delegate = 'GPU';
   try {

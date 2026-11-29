@@ -34,7 +34,8 @@
   <h1>Живой стол</h1>
   <p>Поставь телефон на подставку так, чтобы задняя камера смотрела на стол, а руки были в кадре.</p>
   <ul>
-    <li><b>Щипок</b> (большой + указательный) рядом с человечком — схватить</li>
+    <li><b>Щипок</b> большим и любым пальцем или <b>сжать горсть/кулак</b> над человечком — схватить</li>
+    <li>Все пальцы и ладонь <b>толкают</b> — сгоняй рукой, загораживай путь, резко щёлкни — отлетит</li>
     <li>Резко разожми на ходу — <b>бросок</b>, врежется в стену — закружится</li>
     <li>Отнеси человечка <b>в домик</b> — очко</li>
     <li>Быстро махни раскрытой ладонью — все <b>разбегутся</b></li>
@@ -55,9 +56,11 @@ let W=0,H=0,DPR=1,U=1; // U = базовая единица размера
 // hands:1 — главная экономия: при numHands:2 и одной руке в кадре модель КАЖДЫЙ кадр
 // заново ищет вторую ладонь (тяжёлый детектор). С одной рукой детектор почти не запускается.
 const QUALITY=[
-  {name:'низкое', cam:[640,480], det:256,hands:1,hz:12,dpr:1,   fps:30},
-  {name:'среднее',cam:[960,540], det:320,hands:1,hz:20,dpr:1.25,fps:60},
-  {name:'высокое',cam:[1280,720],det:448,hands:2,hz:30,dpr:1.5, fps:60}];
+  {name:'низкое', cam:[640,480], det:448,hands:1,hz:15,dpr:1,   fps:30},
+  {name:'среднее',cam:[960,540], det:512,hands:1,hz:20,dpr:1.25,fps:60},
+  {name:'высокое',cam:[1280,720],det:640,hands:2,hz:30,dpr:1.5, fps:60}];
+// размер кадра для модели почти не влияет на скорость (сеть всё равно ужимает до 192–224 px),
+// но от него зависит, насколько чётко видна рука — мелкий кадр = потеря руки
 function guessLevel(){
   const c=navigator.hardwareConcurrency||4,m=navigator.deviceMemory||4;
   if(c<=4||m<=2)return 0; if(c<=6||m<=4)return 1; return 2;
@@ -90,18 +93,20 @@ function poof(x,y,col,n=14){for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2
 // ---------- "хваталки": руки и пальцы по экрану ----------
 const grabbers=new Map(); // id -> {x,y,pinch,held,hist:[],seen}
 function grabber(id){let g=grabbers.get(id);if(!g){g={id,x:0,y:0,rx:undefined,ry:undefined,pinch:false,held:null,hist:[],seen:0,open:false,speed:0,track:null};grabbers.set(id,g);}return g;}
-function updateGrabber(g,x,y,pinch,now){
+function updateGrabber(g,x,y,pinch,now,radius){
   // скорость — по последним ~120 мс, а не по числу кадров (частота трекинга плавает)
   g.hist.push({x,y,t:now});while(g.hist.length>2&&now-g.hist[0].t>120)g.hist.shift();
   const h0=g.hist[0],dt=(now-h0.t)/1000;g.vx=dt>0.01?(x-h0.x)/dt:0;g.vy=dt>0.01?(y-h0.y)/dt:0;g.speed=Math.hypot(g.vx,g.vy);
   if(g.rx===undefined||g.id[0]==='p'){g.rx=x;g.ry=y;}
   g.x=x;g.y=y;g.seen=now;
-  if(pinch&&!g.pinch){ // начало щипка — ищем ближайшего
-    let best=null,bd=U*14;
+  if(pinch&&!g.pinch)g.gripAt=now;
+  // ищем человечка в момент хвата и ещё 0,3 с после — не обязательно попасть идеально в кадр
+  if(pinch&&!g.held&&now-g.gripAt<300){
+    let best=null,bd=radius||U*14;
     for(const c of creatures){if(c.heldBy)continue;const d=Math.hypot(c.x-x,c.y-y);if(d-c.size<bd){bd=d-c.size;best=c;}}
     if(best){best.heldBy=g;best.state='held';best.dizzy=0;g.held=best;blip(700,.07,'triangle');}
   }
-  if(!pinch&&g.pinch)release(g);
+  if(!pinch&&g.pinch){release(g);g.mode=null;}
   g.pinch=pinch;
 }
 function release(g){
@@ -149,7 +154,7 @@ function initHands(){
 async function initHandsMain(){ // запасной вариант — в главном потоке
   const {FilesetResolver,HandLandmarker}=await import(MP+'/vision_bundle.mjs');
   const fs=await FilesetResolver.forVisionTasks(MP+"/wasm");
-  const opts=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numHands:Q.hands,minHandDetectionConfidence:.5,minTrackingConfidence:.5});
+  const opts=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numHands:Q.hands,minHandDetectionConfidence:.4,minHandPresenceConfidence:.4,minTrackingConfidence:.4});
   try{landmarker=await HandLandmarker.createFromOptions(fs,opts('GPU'));detMode='GPU';}catch(e){landmarker=await HandLandmarker.createFromOptions(fs,opts('CPU'));detMode='CPU';}
   $('status').textContent='покажи руки 🖐';
 }
@@ -171,7 +176,7 @@ async function grabBitmap(dw,dh){
 }
 let lastTs=0;
 function detInterval(){ // рук не видно — ищем реже: меньше нагрев, телефон не сбрасывает частоты
-  const base=1000/Q.hz;return tracks.length?base:Math.max(base,120);
+  const base=1000/Q.hz;return tracks.length?base:Math.max(base,100);
 }
 function pumpDetection(now){
   if(!stream||video.readyState<2||document.hidden)return;
@@ -204,7 +209,7 @@ function oneEuro(minCut,beta){
 const tracks=[]; let trackSeq=0;
 function newTrack(){
   const f=[];for(let i=0;i<21;i++)f.push([oneEuro(1.5,.02),oneEuro(1.5,.02)]);
-  const t={id:trackSeq++,f,pts:null,disp:null,lastSeen:0,pinchR:1,raw:null};tracks.push(t);return t;
+  const t={id:trackSeq++,f,pts:null,disp:null,lastSeen:0,pinchR:1,curl:1.3,pinchK:8,vel:null,prev:null,raw:null};tracks.push(t);return t;
 }
 function dropTrack(t,throwIt){
   const g=grabbers.get('h'+t.id);
@@ -238,22 +243,41 @@ function onHands(rawHands){
     // щипок считаем в 3D (с глубиной), относительно размера ладони — меньше ложных срабатываний
     const P=i=>({x:h.raw[i].x*vw,y:h.raw[i].y*vh,z:h.raw[i].z*vw});
     const d3=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
-    const size=d3(P(0),P(9))||1, r=d3(P(4),P(8))/size;
-    t.pinchR+= (r-t.pinchR)*.6;
-    const g=grabber('h'+t.id);
-    const pinch=g.pinch?t.pinchR<.5:t.pinchR<.3; // гистерезис
-    const hp=t.pts, px=(hp[4].x+hp[8].x)/2, py=(hp[4].y+hp[8].y)/2;
-    updateGrabber(g,px,py,pinch,now);
+    const size=d3(P(0),P(9))||1;
+    // горсть/кулак: кончики пальцев близко к центру ладони
+    const pc=[0,5,9,13,17].map(P).reduce((a,b)=>({x:a.x+b.x/5,y:a.y+b.y/5,z:a.z+b.z/5}),{x:0,y:0,z:0});
+    const tipD=[8,12,16,20].map(k=>d3(P(k),pc)/size);
+    // берём САМЫЙ вытянутый палец: если хоть один выпрямлен (указываешь/тыкаешь) — это не кулак
+    const curl=Math.max(...tipD);
+    // щипок большим с ЛЮБЫМ пальцем — но только с тем, что не прижат к ладони
+    // (иначе большой палец, лежащий на поджатом среднем, считается щипком)
+    let r=9,bk=8;[8,12,16,20].forEach((k,i)=>{if(tipD[i]<.55)return;const v=d3(P(4),P(k))/size;if(v<r){r=v;bk=k;}});
+    t.pinchR+=(Math.min(r,2)-t.pinchR)*.6;t.pinchK=bk;
+    t.curl+=(curl-t.curl)*.6;
+    const g=grabber('h'+t.id),hp=t.pts;
+    const pinchOn=g.pinch?t.pinchR<.5:t.pinchR<.3, fistOn=g.pinch?t.curl<1.05:t.curl<.85; // гистерезис
+    const grip=pinchOn||fistOn;
+    if(grip&&!g.pinch)g.mode=fistOn&&!pinchOn?'fist':'pinch'; // способ фиксируем на весь захват
+    const palm=palmOf(hp), cen={x:(hp[0].x+hp[5].x+hp[9].x+hp[13].x+hp[17].x)/5,y:(hp[0].y+hp[5].y+hp[9].y+hp[13].y+hp[17].y)/5};
+    let px,py;
+    if(g.mode==='fist'){px=cen.x;py=cen.y;}
+    else{px=(hp[4].x+hp[bk].x)/2;py=(hp[4].y+hp[bk].y)/2;}
+    updateGrabber(g,px,py,grip,now,g.mode==='fist'?U*20:U*14);
     const sz=dist(hp[0],hp[9])||1;
-    g.open=!pinch&&[8,12,16,20].every(k=>dist(hp[k],hp[0])>sz*1.5);
-    g.palm=palmOf(hp);g.track=t;
+    g.open=!grip&&[8,12,16,20].every(k=>dist(hp[k],hp[0])>sz*1.5);
+    g.palm=palm;g.track=t;
+    // скорость каждого кончика пальца и ладони — для толчков и щелчков
+    if(t.prev&&now>t.prevT){const dt=(now-t.prevT)/1000;
+      t.vel=COLL.map(k=>{const a=k<0?cen:hp[k],b=k<0?t.prevCen:t.prev[k];return {x:(a.x-b.x)/dt,y:(a.y-b.y)/dt};});}
+    t.prev=hp;t.prevCen=cen;t.prevT=now;t.cen=cen;t.size=sz;
+    t.ready=t.pinchR>.6&&t.curl>1.0; // рука не собирается хватать — можно толкаться
   }
   // руки, которых давно не видно, убираем; если рука пропала на резком движении — это бросок
   for(const t of [...tracks]){
     if(t.lastSeen===now)continue;
     const g=grabbers.get('h'+t.id), gone=now-t.lastSeen;
     if(g&&g.held&&g.speed>U*80&&gone>60)dropTrack(t,true);
-    else if(gone>300)dropTrack(t,false);
+    else if(gone>450)dropTrack(t,false);
   }
 }
 
@@ -263,8 +287,35 @@ cv.addEventListener('pointermove',e=>{const g=grabbers.get('p'+e.pointerId);if(g
 const up=e=>{const g=grabbers.get('p'+e.pointerId);if(g){updateGrabber(g,e.clientX,e.clientY,false,performance.now());grabbers.delete(g.id);}};
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 
+// ---------- толчки всей рукой ----------
+const COLL=[4,8,12,16,20,-1]; // кончики пальцев + центр ладони (-1)
+function handPush(dt,now){
+  for(const t of tracks){
+    if(!t.disp||!t.vel||now*1000-t.lastSeen>400)continue;
+    const g=grabbers.get('h'+t.id);
+    COLL.forEach((k,i)=>{
+      const pt=k<0?t.cen:t.disp[k], v=t.vel[i], sp=Math.hypot(v.x,v.y);
+      const cr=k<0?t.size*.45:U*1.6;
+      for(const c of creatures){
+        if(c.state==='held'||(c.kick||0)>0)continue;
+        let dx=c.x-pt.x,dy=c.y-pt.y,d=Math.hypot(dx,dy);const minD=c.size*.75+cr;
+        if(d<.5){const a=Math.random()*6.28;dx=Math.cos(a);dy=Math.sin(a);d=1;} // ровно в центре — толкаем в любую сторону
+        if(d>=minD)continue;
+        if(sp>U*160&&c.state!=='fly'){ // резкий щелчок/удар — улетает
+          const m=Math.min(1,U*380/sp);c.state='fly';c.vx=v.x*m+dx/d*U*30;c.vy=v.y*m+dy/d*U*30;
+          c.squash=1;c.kick=.35;c.dizzy=0;blip(260+Math.random()*80,.09,'square',.1);
+        }else if(t.ready||!g||!g.pinch){ // мягко выталкиваем: рукой можно сгонять и загораживать путь
+          c.x+=dx/d*(minD-d);c.y+=dy/d*(minD-d);
+          c.x=Math.max(c.size,Math.min(W-c.size,c.x));c.y=Math.max(c.size,Math.min(H-c.size,c.y));
+          if(c.state==='walk'&&(c.bump||0)<=0){c.bump=.6;c.tx=c.x+dx/d*U*25;c.ty=c.y+dy/d*U*25;c.retarget=1.5;}
+        }
+      }
+    });
+  }
+}
 // ---------- логика ----------
 function step(dt,now){
+  handPush(dt,now);
   // между ответами модели (15–30 раз/с) плавно ведём курсор и скелет — на экране 60 к/с
   const k=1-Math.exp(-dt*28);
   for(const g of grabbers.values()){if(g.rx!==undefined){g.rx+=(g.x-g.rx)*k;g.ry+=(g.y-g.ry)*k;}}
@@ -277,7 +328,7 @@ function step(dt,now){
     }
   }
   for(const c of creatures){
-    c.t+=dt;c.squash=Math.max(0,c.squash-dt*3);c.scared=Math.max(0,c.scared-dt);
+    c.t+=dt;c.squash=Math.max(0,c.squash-dt*3);c.scared=Math.max(0,c.scared-dt);c.kick=Math.max(0,(c.kick||0)-dt);c.bump=Math.max(0,(c.bump||0)-dt);
     if(c.state==='held'){
       const g=c.heldBy;c.x+=(g.rx-c.x)*Math.min(1,dt*30);c.y+=(g.ry+c.size*.3-c.y)*Math.min(1,dt*30);c.lift=Math.min(1,c.lift+dt*6);continue;
     }
@@ -376,6 +427,7 @@ const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11
 function drawHands(){
   for(const g of grabbers.values()){
     const h=g.track&&g.track.disp;
+    if(h&&!showSkel){ctx.fillStyle='rgba(255,255,255,.75)';ctx.beginPath();for(const k of [4,8,12,16,20]){ctx.moveTo(h[k].x+4,h[k].y);ctx.arc(h[k].x,h[k].y,4,0,7);}ctx.fill();}
     if(h&&showSkel){
       ctx.strokeStyle=g.open?'rgba(255,170,120,.7)':'rgba(255,255,255,.55)';ctx.lineWidth=2;ctx.beginPath();
       for(const [a,b] of BONES){ctx.moveTo(h[a].x,h[a].y);ctx.lineTo(h[b].x,h[b].y);}ctx.stroke();
@@ -383,7 +435,8 @@ function drawHands(){
     }
     if(h||g.pinch){
       ctx.strokeStyle=g.pinch?'#ffb84d':'rgba(255,255,255,.6)';ctx.lineWidth=g.pinch?4:2;
-      ctx.beginPath();ctx.arc(g.rx,g.ry,g.pinch?U*3:U*4.5,0,7);ctx.stroke();
+      const rr=g.pinch?(g.mode==='fist'?U*7:U*3):U*4.5;
+      ctx.beginPath();ctx.arc(g.rx,g.ry,rr,0,7);ctx.stroke();
     }
   }
 }
