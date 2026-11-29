@@ -3,7 +3,7 @@
 // а в module-воркере (tasks-vision 0.10.14) это не работает.
 let landmarker = null;
 
-async function init(mp, model) {
+async function init(mp, model, numHands) {
   // CJS-сборку подключаем через временные module/exports
   self.module = { exports: {} };
   self.exports = self.module.exports;
@@ -16,7 +16,7 @@ async function init(mp, model) {
   const opts = d => ({
     baseOptions: { modelAssetPath: model, delegate: d },
     runningMode: 'VIDEO',
-    numHands: 2,
+    numHands: numHands || 2,
     minHandDetectionConfidence: 0.5,
     minHandPresenceConfidence: 0.5,
     minTrackingConfidence: 0.5,
@@ -35,11 +35,13 @@ self.onmessage = async e => {
   const m = e.data;
   if (m.type === 'init') {
     try {
-      const delegate = await init(m.mp, m.model);
+      const delegate = await init(m.mp, m.model, m.numHands);
       self.postMessage({ type: 'ready', delegate });
     } catch (err) {
       self.postMessage({ type: 'error', message: String(err && err.message || err) });
     }
+  } else if (m.type === 'opts') {
+    if (landmarker) landmarker.setOptions({ numHands: m.numHands }).catch(() => {});
   } else if (m.type === 'frame') {
     let hands = [];
     const t0 = performance.now();

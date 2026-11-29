@@ -10,11 +10,11 @@
   video.mirror{transform:scaleX(-1)}
   canvas{position:fixed;inset:0;width:100%;height:100%}
   #hud{position:fixed;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;align-items:center;pointer-events:none}
-  .pill{background:rgba(0,0,0,.55);padding:8px 14px;border-radius:999px;font-weight:700;font-size:17px;backdrop-filter:blur(6px)}
+  .pill{background:rgba(0,0,0,.55);padding:8px 14px;border-radius:999px;font-weight:700;font-size:17px}
   #status{font-size:13px;font-weight:500;opacity:.85}
-  #controls{position:fixed;bottom:max(14px,env(safe-area-inset-bottom));left:12px;display:flex;gap:8px}
+  #controls{position:fixed;bottom:max(14px,env(safe-area-inset-bottom));left:12px;right:30%;display:flex;flex-wrap:wrap;gap:8px}
   button{font:inherit;border:0;border-radius:14px;padding:12px 16px;font-weight:700;cursor:pointer;min-height:44px}
-  #controls button{background:rgba(0,0,0,.55);color:#fff;font-size:14px;backdrop-filter:blur(6px)}
+  #controls button{background:rgba(0,0,0,.55);color:#fff;font-size:14px}
   #start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 30%,#3a2d24,#120e0b);padding:24px}
   .card{max-width:420px;text-align:left}
   .card h1{font-size:40px;line-height:1.05;margin:0 0 12px}
@@ -29,7 +29,7 @@
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
 <div id="hud" hidden><div class="pill">🏠 <span id="score">0</span></div><div class="pill" id="status">загрузка…</div></div>
-<div id="controls" hidden><button id="flip">Сменить камеру</button><button id="skel">Скелет: вкл</button></div>
+<div id="controls" hidden><button id="flip">📷 Камера</button><button id="skel">Скелет</button><button id="qual">Качество</button></div>
 <div id="start"><div class="card">
   <h1>Живой стол</h1>
   <p>Поставь телефон на подставку так, чтобы задняя камера смотрела на стол, а руки были в кадре.</p>
@@ -51,7 +51,21 @@ const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/h
 const video = document.getElementById('v'), cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const $ = id => document.getElementById(id);
 let W=0,H=0,DPR=1,U=1; // U = базовая единица размера
-function resize(){DPR=Math.min(1.5,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);U=Math.min(W,H)/100;}
+// ---------- уровни качества ----------
+// hands:1 — главная экономия: при numHands:2 и одной руке в кадре модель КАЖДЫЙ кадр
+// заново ищет вторую ладонь (тяжёлый детектор). С одной рукой детектор почти не запускается.
+const QUALITY=[
+  {name:'низкое', cam:[640,480], det:256,hands:1,hz:12,dpr:1,   fps:30},
+  {name:'среднее',cam:[960,540], det:320,hands:1,hz:20,dpr:1.25,fps:60},
+  {name:'высокое',cam:[1280,720],det:448,hands:2,hz:30,dpr:1.5, fps:60}];
+function guessLevel(){
+  const c=navigator.hardwareConcurrency||4,m=navigator.deviceMemory||4;
+  if(c<=4||m<=2)return 0; if(c<=6||m<=4)return 1; return 2;
+}
+let qAuto=true,qLevel=guessLevel();
+try{const v=localStorage.getItem('zs-quality');if(v!==null&&v!=='auto'&&QUALITY[+v]){qAuto=false;qLevel=+v;}}catch(e){}
+let Q=QUALITY[qLevel];
+function resize(){DPR=Math.min(Q.dpr,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);U=Math.min(W,H)/100;}
 addEventListener('resize',resize);resize();
 
 // ---------- звук ----------
@@ -101,12 +115,12 @@ function deliver(c){score++;$('score').textContent=score;poof(house.x,house.y-U*
 // ---------- руки через MediaPipe (в отдельном потоке) ----------
 let landmarker=null, worker=null, wReady=false, wBusy=false, wSentAt=0, detMode='';
 let mirror=false, facing='environment', stream=null, showSkel=true;
-let detCount=0, detMs=0, detFps=0, lastStat=0;
+let detCount=0, detMs=0;
 const detCanvas=document.createElement('canvas'), detCtx=detCanvas.getContext('2d');
-const DET_W=512; // ширина кадра для модели: внутри она всё равно работает на 192–224 px
+function camConstraints(){return {facingMode:facing,width:{ideal:Q.cam[0]},height:{ideal:Q.cam[1]},frameRate:{ideal:30,max:30}};}
 async function startCamera(){
   if(stream)stream.getTracks().forEach(t=>t.stop());
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});
+  stream=await navigator.mediaDevices.getUserMedia({video:camConstraints(),audio:false});
   video.srcObject=stream;await video.play();
   mirror=facing==='user';video.classList.toggle('mirror',mirror);
   dropAllTracks();
@@ -129,35 +143,47 @@ function initHands(){
       else if(m.type==='error')fallback(m.message);
       else if(m.type==='hands'){wBusy=false;detCount++;detMs+=m.ms;onHands(m.hands);}
     };
-    worker.postMessage({type:'init',mp:MP,model:MODEL});
+    worker.postMessage({type:'init',mp:MP,model:MODEL,numHands:Q.hands});
   });
 }
 async function initHandsMain(){ // запасной вариант — в главном потоке
   const {FilesetResolver,HandLandmarker}=await import(MP+'/vision_bundle.mjs');
   const fs=await FilesetResolver.forVisionTasks(MP+"/wasm");
-  const opts=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.5,minTrackingConfidence:.5});
+  const opts=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numHands:Q.hands,minHandDetectionConfidence:.5,minTrackingConfidence:.5});
   try{landmarker=await HandLandmarker.createFromOptions(fs,opts('GPU'));detMode='GPU';}catch(e){landmarker=await HandLandmarker.createFromOptions(fs,opts('CPU'));detMode='CPU';}
   $('status').textContent='покажи руки 🖐';
 }
-function prepDetFrame(){
-  const vw=video.videoWidth,vh=video.videoHeight;if(!vw||!vh)return false;
-  const dh=Math.round(DET_W*vh/vw);
-  if(detCanvas.width!==DET_W||detCanvas.height!==dh){detCanvas.width=DET_W;detCanvas.height=dh;}
-  detCtx.drawImage(video,0,0,DET_W,dh);return true;
+function detSize(){const vw=video.videoWidth,vh=video.videoHeight;if(!vw||!vh)return null;return [Q.det,Math.round(Q.det*vh/vw)];}
+function drawDetCanvas(dw,dh){
+  if(detCanvas.width!==dw||detCanvas.height!==dh){detCanvas.width=dw;detCanvas.height=dh;}
+  detCtx.drawImage(video,0,0,dw,dh);
+}
+// уменьшенный кадр для модели: сразу через createImageBitmap (без рисования на главном потоке),
+// если браузер не умеет масштабировать — через маленький canvas
+let bmpResize=true;
+async function grabBitmap(dw,dh){
+  if(bmpResize){
+    try{const b=await createImageBitmap(video,{resizeWidth:dw,resizeHeight:dh,resizeQuality:'low'});
+      if(b.width===dw)return b;b.close();}catch(e){}
+    bmpResize=false;
+  }
+  drawDetCanvas(dw,dh);return createImageBitmap(detCanvas);
 }
 let lastTs=0;
+function detInterval(){ // рук не видно — ищем реже: меньше нагрев, телефон не сбрасывает частоты
+  const base=1000/Q.hz;return tracks.length?base:Math.max(base,120);
+}
 function pumpDetection(now){
-  if(!stream||video.readyState<2)return;
+  if(!stream||video.readyState<2||document.hidden)return;
+  if(now-wSentAt<detInterval())return;
+  const sz=detSize();if(!sz)return;
   const ts=Math.max(now,lastTs+1);
   if(worker&&wReady){
     if(wBusy&&now-wSentAt<1500)return; // ждём ответ (или считаем кадр потерянным)
-    if(!prepDetFrame())return;
     wBusy=true;wSentAt=now;lastTs=ts;
-    createImageBitmap(detCanvas).then(bitmap=>{worker.postMessage({type:'frame',bitmap,ts},[bitmap]);}).catch(()=>{wBusy=false;});
+    grabBitmap(sz[0],sz[1]).then(bitmap=>{worker.postMessage({type:'frame',bitmap,ts},[bitmap]);}).catch(()=>{wBusy=false;});
   }else if(landmarker){
-    if(now-wSentAt<40)return; // не чаще ~25 раз/с, чтобы не душить отрисовку
-    if(!prepDetFrame())return;
-    wSentAt=now;lastTs=ts;const t0=performance.now();
+    wSentAt=now;lastTs=ts;drawDetCanvas(sz[0],sz[1]);const t0=performance.now();
     const res=landmarker.detectForVideo(detCanvas,ts);
     detCount++;detMs+=performance.now()-t0;
     onHands((res.landmarks||[]));
@@ -279,18 +305,42 @@ function step(dt,now){
 }
 
 // ---------- отрисовка ----------
-function drawHouse(t){
-  const {x,y,r}=house;
-  ctx.save();ctx.translate(x,y);
-  ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(0,r*.55,r*.9,r*.25,0,0,7);ctx.fill();
-  ctx.strokeStyle='rgba(255,220,140,'+(.35+.2*Math.sin(t*3))+')';ctx.lineWidth=3;ctx.setLineDash([8,8]);ctx.beginPath();ctx.arc(0,0,r,0,7);ctx.stroke();ctx.setLineDash([]);
-  const w=r*.9,h=r*.6;
-  ctx.fillStyle='#f4e2c4';ctx.fillRect(-w/2,-h*.2,w,h*.75);
-  ctx.fillStyle='#d4563a';ctx.beginPath();ctx.moveTo(-w*.62,-h*.15);ctx.lineTo(0,-h*.95);ctx.lineTo(w*.62,-h*.15);ctx.closePath();ctx.fill();
-  ctx.fillStyle='#6b3f22';ctx.fillRect(-w*.12,h*.12,w*.24,h*.43);
-  ctx.fillStyle='#ffe28a';ctx.fillRect(w*.18,0,w*.18,w*.16);
-  ctx.restore();
+// всё неизменное рисуется один раз в маленькие canvas-спрайты, дальше — только drawImage
+function sprite(w,h,fn){const k=Math.max(1,DPR),c=document.createElement('canvas');c.width=Math.ceil(w*k);c.height=Math.ceil(h*k);const x=c.getContext('2d');x.scale(k,k);fn(x);return c;}
+let houseSpr=null;
+function buildHouse(){
+  const r=house.r,S=r*2+8,o=S/2;
+  const ring=sprite(S,S,x=>{x.strokeStyle='rgb(255,220,140)';x.lineWidth=3;x.setLineDash([8,8]);x.beginPath();x.arc(o,o,r,0,7);x.stroke();});
+  const body=sprite(S,S,x=>{
+    x.translate(o,o);
+    x.fillStyle='rgba(0,0,0,.25)';x.beginPath();x.ellipse(0,r*.55,r*.9,r*.25,0,0,7);x.fill();
+    const w=r*.9,h=r*.6;
+    x.fillStyle='#f4e2c4';x.fillRect(-w/2,-h*.2,w,h*.75);
+    x.fillStyle='#d4563a';x.beginPath();x.moveTo(-w*.62,-h*.15);x.lineTo(0,-h*.95);x.lineTo(w*.62,-h*.15);x.closePath();x.fill();
+    x.fillStyle='#6b3f22';x.fillRect(-w*.12,h*.12,w*.24,h*.43);
+    x.fillStyle='#ffe28a';x.fillRect(w*.18,0,w*.18,w*.16);
+  });
+  houseSpr={ring,body,S,r,dpr:DPR};
 }
+function drawHouse(t){
+  if(!houseSpr||houseSpr.r!==house.r||houseSpr.dpr!==DPR)buildHouse();
+  const {x,y}=house,{S}=houseSpr;
+  ctx.globalAlpha=.35+.2*Math.sin(t*3);ctx.drawImage(houseSpr.ring,x-S/2,y-S/2,S,S);ctx.globalAlpha=1;
+  ctx.drawImage(houseSpr.body,x-S/2,y-S/2,S,S);
+}
+function bodySprite(c){
+  if(c.spr&&c.spr.dpr===DPR)return c.spr;
+  const s=c.size,p=Math.ceil(s*1.1),col=c.col;
+  const cnv=sprite(p*2,p*2,x=>{
+    const gr=x.createRadialGradient(p-s*.3,p-s*.35,s*.1,p,p,s*1.1);
+    gr.addColorStop(0,`rgb(${col.map(v=>Math.min(255,v+70))})`);gr.addColorStop(1,`rgb(${col.map(v=>v*.7|0)})`);
+    x.fillStyle=gr;x.beginPath();x.ellipse(p,p,s,s*.95,0,0,7);x.fill();
+  });
+  return c.spr={cnv,p,dpr:DPR,leg:`rgb(${col.map(v=>v*.55|0)})`};
+}
+let starSpr=null;
+function star(){return starSpr||(starSpr=sprite(32,32,x=>{x.fillStyle='#ffe066';x.beginPath();
+  for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,r=i%2?6:15;x.lineTo(16+Math.cos(a)*r,16+Math.sin(a)*r);}x.closePath();x.fill();}));}
 function drawCreature(c){
   const {x,y,size:s,col}=c, lift=c.lift*s*1.2, bob=c.state==='walk'&&(c.vx||c.vy)?Math.abs(Math.sin(c.t*12))*s*.12:0;
   const sq=1+c.squash*.25*Math.sin(c.squash*12);
@@ -298,13 +348,12 @@ function drawCreature(c){
   ctx.fillStyle='rgba(0,0,0,'+(.35-c.lift*.15)+')';ctx.beginPath();ctx.ellipse(x,y+s*.85,s*(.85+c.lift*.3),s*.28,0,0,7);ctx.fill();
   const by=y-lift-bob;
   // ножки
-  ctx.strokeStyle=`rgb(${col.map(v=>v*.55|0)})`;ctx.lineWidth=s*.18;ctx.lineCap='round';
+  const sp=bodySprite(c);
+  ctx.strokeStyle=sp.leg;ctx.lineWidth=s*.18;ctx.lineCap='round';
   const leg=c.state==='held'?Math.sin(c.t*25)*s*.3:c.state==='walk'?Math.sin(c.t*12)*s*.2:0;
   ctx.beginPath();ctx.moveTo(x-s*.35,by+s*.5);ctx.lineTo(x-s*.35+leg,by+s*.95);ctx.moveTo(x+s*.35,by+s*.5);ctx.lineTo(x+s*.35-leg,by+s*.95);ctx.stroke();
   // тело
-  const gr=ctx.createRadialGradient(x-s*.3,by-s*.35,s*.1,x,by,s*1.1);
-  gr.addColorStop(0,`rgb(${col.map(v=>Math.min(255,v+70))})`);gr.addColorStop(1,`rgb(${col.map(v=>v*.7|0)})`);
-  ctx.fillStyle=gr;ctx.beginPath();ctx.ellipse(x,by,s/sq,s*sq*.95,0,0,7);ctx.fill();
+  ctx.drawImage(sp.cnv,x-sp.p/sq,by-sp.p*sq,sp.p*2/sq,sp.p*2*sq);
   // глаза
   const look=Math.hypot(c.vx,c.vy)>1?{x:c.vx/Math.hypot(c.vx,c.vy),y:c.vy/Math.hypot(c.vx,c.vy)}:{x:0,y:0};
   for(const sgn of [-1,1]){
@@ -319,8 +368,8 @@ function drawCreature(c){
   if(c.state==='held'||c.scared>0){ctx.ellipse(x,by+s*.35,s*.12,s*.15,0,0,7);ctx.stroke();}
   else{ctx.arc(x,by+s*.22,s*.2,.2*Math.PI,.8*Math.PI);ctx.stroke();}
   // звёздочки
-  if(c.state==='dizzy'){ctx.fillStyle='#ffe066';ctx.font=`${s*.6}px sans-serif`;ctx.textAlign='center';
-    for(let i=0;i<3;i++){const a=c.t*4+i*2.09;ctx.fillText('★',x+Math.cos(a)*s*.9,by-s*1.15+Math.sin(a)*s*.25);}}
+  if(c.state==='dizzy'){const st=star(),z=s*.6;
+    for(let i=0;i<3;i++){const a=c.t*4+i*2.09;ctx.drawImage(st,x+Math.cos(a)*s*.9-z/2,by-s*1.3+Math.sin(a)*s*.25-z/2,z,z);}}
   if(c.scared>0&&c.state==='walk'){ctx.fillStyle='#fff';ctx.font=`bold ${s*.8}px sans-serif`;ctx.textAlign='center';ctx.fillText('!',x,by-s*1.25);}
 }
 const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
@@ -347,22 +396,46 @@ function draw(t){
   drawHouse(t);
   const sorted=[...creatures].sort((a,b)=>(a.y+a.lift*1000)-(b.y+b.lift*1000));
   for(const c of sorted)drawCreature(c);
-  for(const p of particles){ctx.fillStyle=`rgba(${p.col},${Math.max(0,p.life)})`;ctx.beginPath();ctx.arc(p.x,p.y,U*.9*p.life+1,0,7);ctx.fill();}
+  for(const p of particles){ctx.globalAlpha=Math.max(0,Math.min(1,p.life));ctx.fillStyle=p.cs||(p.cs=`rgb(${p.col})`);ctx.beginPath();ctx.arc(p.x,p.y,U*.9*p.life+1,0,7);ctx.fill();}
+  ctx.globalAlpha=1;
   drawHands();
 }
 
-let last=performance.now();
+let last=performance.now(), frames=0, statT=performance.now(), badWins=0;
 function loop(now){
-  const dt=Math.min(.05,(now-last)/1000);last=now;
-  try{pumpDetection(now);}catch(e){console.warn(e);}
-  step(dt,now/1000);draw(now/1000);
-  if(stream&&now-lastStat>500&&(wReady||landmarker)){ // статус — 2 раза в секунду, не каждый кадр
-    const sec=(now-lastStat)/1000;detFps=Math.round(detCount/sec);
-    const n=tracks.length;$('status').textContent=(n?n+(n===1?' рука':' руки'):'рук не видно')+' · '+detFps+' к/с · '+detMode;
-    detCount=0;detMs=0;lastStat=now;
-  }
   requestAnimationFrame(loop);
+  try{pumpDetection(now);}catch(e){console.warn(e);}
+  // на экранах 90/120 Гц не рисуем лишнего; на низком качестве — 30 к/с
+  if(now-last<1000/Q.fps-2)return;
+  const dt=Math.min(.05,(now-last)/1000);last=now;frames++;
+  step(dt,now/1000);draw(now/1000);
+  if(now-statT>=1000)stats(now);
 }
+function stats(now){
+  const sec=(now-statT)/1000,rfps=Math.round(frames/sec),dfps=Math.round(detCount/sec),dms=detCount?detMs/detCount:0;
+  frames=0;detCount=0;detMs=0;statT=now;
+  if(!stream||!(wReady||landmarker))return;
+  const n=tracks.length;
+  $('status').textContent=(n?n+(n===1?' рука':' руки'):'рук не видно')+' · трекинг '+dfps+' · экран '+rfps;
+  // авто: если не тянет 3 секунды подряд — понижаем качество
+  if(!qAuto||qLevel===0||document.hidden)return;
+  const bad=rfps<Q.fps*.7||dms>1000/Q.hz*1.3;
+  badWins=bad?badWins+1:0;
+  if(badWins>=3){badWins=0;setQuality(qLevel-1,true);}
+}
+function qualLabel(){$('qual').textContent='⚙ '+(qAuto?'авто: '+Q.name:Q.name);}
+function setQuality(level,auto){
+  const prev=Q;qLevel=level;qAuto=auto;Q=QUALITY[level];
+  try{localStorage.setItem('zs-quality',auto?'auto':String(level));}catch(e){}
+  resize();qualLabel();
+  if(Q.hands!==prev.hands){
+    if(worker&&wReady)worker.postMessage({type:'opts',numHands:Q.hands});
+    if(landmarker)landmarker.setOptions({numHands:Q.hands}).catch(()=>{});
+  }
+  const tr=stream&&stream.getVideoTracks()[0];
+  if(tr&&(Q.cam[0]!==prev.cam[0]))tr.applyConstraints(camConstraints()).catch(()=>{});
+}
+qualLabel();
 
 function showGame(){$('start').hidden=true;$('start').style.display='none';$('hud').hidden=false;requestAnimationFrame(loop);}
 $('go').onclick=async()=>{
@@ -374,7 +447,10 @@ $('go').onclick=async()=>{
 };
 $('touch').onclick=()=>{blip(500,.05);showGame();$('status').textContent='режим пальцем';};
 $('flip').onclick=async()=>{facing=facing==='environment'?'user':'environment';try{await startCamera();}catch(e){$('status').textContent='не вышло сменить камеру';}};
-$('skel').onclick=()=>{showSkel=!showSkel;$('skel').textContent='Скелет: '+(showSkel?'вкл':'выкл');};
+$('qual').onclick=()=>{ // авто → низкое → среднее → высокое → авто
+  if(qAuto)setQuality(0,false);else if(qLevel<2)setQuality(qLevel+1,false);else setQuality(guessLevel(),true);
+};
+$('skel').onclick=()=>{showSkel=!showSkel;$('skel').style.opacity=showSkel?1:.5;};
 </script>
 </body>
 </html>
